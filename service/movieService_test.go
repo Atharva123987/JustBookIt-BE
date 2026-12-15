@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"ticketBookingSystem/models"
+
+	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 func TestKeepChunkSource(t *testing.T) {
@@ -31,5 +33,62 @@ func TestApplyScoreMargin(t *testing.T) {
 	}
 	if got := applyScoreMargin(nil, 0.58, 0.03); len(got) != 0 {
 		t.Fatalf("expected empty")
+	}
+}
+
+func mk(n byte) models.Movie {
+	var id primitive.ObjectID
+	id[11] = n
+	return models.Movie{ID: id}
+}
+
+func ids(ms []models.Movie) []byte {
+	out := []byte{}
+	for _, m := range ms {
+		out = append(out, m.ID[11])
+	}
+	return out
+}
+
+func TestMergeSearchResultsPaging(t *testing.T) {
+	vector := []models.Movie{mk(9), mk(3)}
+	text := []models.Movie{mk(1), mk(2), mk(3), mk(4), mk(5)}
+
+	p1, c1 := mergeSearchResults(vector, text, 3, true)
+	if g := ids(p1); string(g) != string([]byte{9, 3, 1}) {
+		t.Fatalf("page1 %v", g)
+	}
+	if c1 != mk(1).ID.Hex() {
+		t.Fatalf("cursor1 %s", c1)
+	}
+
+	// next page: text after cursor, vector matches excluded, capped at limit
+	text2 := []models.Movie{mk(2), mk(3), mk(4), mk(5), mk(6)}
+	p2, c2 := mergeSearchResults(vector, text2, 3, false)
+	if g := ids(p2); string(g) != string([]byte{2, 4, 5}) {
+		t.Fatalf("page2 %v", g)
+	}
+	if c2 != mk(5).ID.Hex() {
+		t.Fatalf("cursor2 %s", c2)
+	}
+}
+
+func TestMergeSearchResultsVectorFillsPage(t *testing.T) {
+	vector := []models.Movie{mk(7), mk(8)}
+	text := []models.Movie{mk(1), mk(2)}
+	p, c := mergeSearchResults(vector, text, 2, true)
+	if len(p) != 2 || c != zeroCursor {
+		t.Fatalf("got %v cursor %s", ids(p), c)
+	}
+}
+
+func TestMergeSearchResultsNoVector(t *testing.T) {
+	p, c := mergeSearchResults(nil, []models.Movie{mk(1), mk(2)}, 5, true)
+	if len(p) != 2 || c != mk(2).ID.Hex() {
+		t.Fatalf("got %v %s", ids(p), c)
+	}
+	p, c = mergeSearchResults(nil, nil, 5, true)
+	if len(p) != 0 || c != "" {
+		t.Fatalf("empty case: %v %q", ids(p), c)
 	}
 }
