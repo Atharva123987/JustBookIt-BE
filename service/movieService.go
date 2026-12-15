@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"log"
+	"math"
 	"regexp"
 	"ticketBookingSystem/internal/config"
 	"ticketBookingSystem/models"
@@ -115,6 +116,27 @@ func keepChunkSource(source string) bool {
 	return source == "" || source == "movie"
 }
 
+// applyScoreMargin keeps chunks with score >= max(minScore, topScore-margin).
+func applyScoreMargin(chunks []models.KnowledgeChunk, minScore, margin float64) []models.KnowledgeChunk {
+	if len(chunks) == 0 {
+		return chunks
+	}
+	top := chunks[0].Score
+	for _, c := range chunks {
+		if c.Score > top {
+			top = c.Score
+		}
+	}
+	cutoff := math.Max(minScore, top-margin)
+	out := make([]models.KnowledgeChunk, 0, len(chunks))
+	for _, c := range chunks {
+		if c.Score >= cutoff {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // vectorSearchMovies finds the movies whose knowledge chunks are closest to the
 // given embedding, ordered by similarity (best first).
 func (ms *movieService) vectorSearchMovies(ctx *gin.Context, embedding []float32, limit int) ([]models.Movie, error) {
@@ -122,6 +144,7 @@ func (ms *movieService) vectorSearchMovies(ctx *gin.Context, embedding []float32
 	if err != nil {
 		return nil, err
 	}
+	chunks = applyScoreMargin(chunks, config.AppConfig.VectorMinScore, config.AppConfig.VectorScoreMargin)
 
 	ids := make([]primitive.ObjectID, 0, len(chunks))
 	for _, chunk := range chunks {
