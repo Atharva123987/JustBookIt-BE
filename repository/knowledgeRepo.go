@@ -33,6 +33,7 @@ func (kn *knowledgeRepository) CreateKnowledgeChunk(
 
 	update := bson.M{
 		"$set": bson.M{
+			"source":     chunk.Source,
 			"source_id":  chunk.SourceID,
 			"content":    chunk.Content,
 			"embedding":  chunk.Embedding,

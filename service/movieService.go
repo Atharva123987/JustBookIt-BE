@@ -109,6 +109,12 @@ func (ms *movieService) SearchMovies(ctx *gin.Context, limit int, lastId string,
 	return movies, nextCursor, nil
 }
 
+// keepChunkSource reports whether a chunk belongs to a movie. Chunks saved
+// before "source" was stored have an empty source and count as "movie".
+func keepChunkSource(source string) bool {
+	return source == "" || source == "movie"
+}
+
 // vectorSearchMovies finds the movies whose knowledge chunks are closest to the
 // given embedding, ordered by similarity (best first).
 func (ms *movieService) vectorSearchMovies(ctx *gin.Context, embedding []float32, limit int) ([]models.Movie, error) {
@@ -119,7 +125,7 @@ func (ms *movieService) vectorSearchMovies(ctx *gin.Context, embedding []float32
 
 	ids := make([]primitive.ObjectID, 0, len(chunks))
 	for _, chunk := range chunks {
-		if chunk.Source != "" && chunk.Source != "movie" {
+		if !keepChunkSource(chunk.Source) {
 			continue
 		}
 		id, err := primitive.ObjectIDFromHex(chunk.SourceID)
