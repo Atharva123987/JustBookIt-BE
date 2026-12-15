@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"log"
+	"math"
 	"regexp"
 	"ticketBookingSystem/internal/config"
 	"ticketBookingSystem/models"
@@ -63,50 +64,102 @@ func (ms *movieService) GetAllMovies(ctx *gin.Context, limit int, lastId string,
 	return ms.movieRepo.GetAllMovies(ctx, filter, opts)
 }
 
-// SearchMovies returns the text search results (same as GetAllMovies) followed by
-// movies found through vector search on knowledge_chunks, skipping duplicates.
-// nextCursor is derived from the text search results only, since vector results
-// are ordered by similarity rather than _id.
+// zeroCursor is the cursor handed out when a page was filled entirely by vector
+// matches: the next page then starts the text results from the beginning.
+const zeroCursor = "000000000000000000000000"
+
+// SearchMovies merges vector matches and text matches without duplicates.
+// Order: vector matches first (best score first, first page only), then text
+// matches in _id order. Each page holds at most limit movies. lastId is the
+// _id cursor of the text results; nextCursor is the _id of the last text movie
+// returned (or zeroCursor if the page held only vector matches), so the next
+// page continues the text results after it and never repeats a vector match.
 func (ms *movieService) SearchMovies(ctx *gin.Context, limit int, lastId string, searchText string, embedding []float32) ([]models.Movie, string, error) {
 	if limit < 1 || limit > 100 {
 		limit = 10
 	}
 
-	textMovies, err := ms.GetAllMovies(ctx, limit, lastId, searchText)
+	var vectorMovies []models.Movie
+	if len(embedding) != 0 {
+		// Vector search is best-effort: if it fails, fall back to text results only.
+		vm, err := ms.vectorSearchMovies(ctx, embedding, limit)
+		if err != nil {
+			log.Println("Vector search failed, returning text results only:", err)
+		} else {
+			vectorMovies = vm
+		}
+	}
+
+	// Fetch extra text rows to make up for vector duplicates that get dropped.
+	fetch := limit + len(vectorMovies)
+	if fetch > 100 {
+		fetch = 100
+	}
+	textMovies, err := ms.GetAllMovies(ctx, fetch, lastId, searchText)
 	if err != nil {
 		return nil, "", err
 	}
 
-	nextCursor := ""
-	if len(textMovies) != 0 {
-		nextCursor = textMovies[len(textMovies)-1].ID.Hex()
-	}
+	movies, next := mergeSearchResults(vectorMovies, textMovies, limit, lastId == "")
+	return movies, next, nil
+}
 
-	if len(embedding) == 0 {
-		return textMovies, nextCursor, nil
+// mergeSearchResults is the pure paging logic of SearchMovies. Vector movies are
+// included only on the first page; on later pages they are just excluded from
+// the text results because they were already returned.
+func mergeSearchResults(vector, text []models.Movie, limit int, firstPage bool) ([]models.Movie, string) {
+	seen := make(map[primitive.ObjectID]bool, len(vector)+len(text))
+	movies := make([]models.Movie, 0, limit)
+	for _, m := range vector {
+		seen[m.ID] = true
+		if firstPage && len(movies) < limit {
+			movies = append(movies, m)
+		}
 	}
-
-	// Vector search is best-effort: if it fails, still return the text results.
-	vectorMovies, err := ms.vectorSearchMovies(ctx, embedding, limit)
-	if err != nil {
-		log.Println("Vector search failed, returning text results only:", err)
-		return textMovies, nextCursor, nil
-	}
-
-	seen := make(map[primitive.ObjectID]bool, len(textMovies))
-	movies := make([]models.Movie, 0, len(textMovies)+len(vectorMovies))
-	for _, movie := range textMovies {
-		seen[movie.ID] = true
-		movies = append(movies, movie)
-	}
-	for _, movie := range vectorMovies {
-		if seen[movie.ID] {
+	vectorCount := len(movies)
+	lastText := ""
+	for _, m := range text {
+		if seen[m.ID] {
 			continue
 		}
-		seen[movie.ID] = true
-		movies = append(movies, movie)
+		if len(movies) >= limit {
+			break
+		}
+		seen[m.ID] = true
+		movies = append(movies, m)
+		lastText = m.ID.Hex()
 	}
-	return movies, nextCursor, nil
+	if lastText == "" && vectorCount > 0 && len(text) > 0 {
+		lastText = zeroCursor
+	}
+	return movies, lastText
+}
+
+// applyScoreMargin keeps chunks with score >= max(minScore, topScore-margin).
+func applyScoreMargin(chunks []models.KnowledgeChunk, minScore, margin float64) []models.KnowledgeChunk {
+	if len(chunks) == 0 {
+		return chunks
+	}
+	top := chunks[0].Score
+	for _, c := range chunks {
+		if c.Score > top {
+			top = c.Score
+		}
+	}
+	cutoff := math.Max(minScore, top-margin)
+	out := make([]models.KnowledgeChunk, 0, len(chunks))
+	for _, c := range chunks {
+		if c.Score >= cutoff {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// keepChunkSource reports whether a chunk belongs to a movie. Chunks saved
+// before "source" was stored have an empty source and count as "movie".
+func keepChunkSource(source string) bool {
+	return source == "" || source == "movie"
 }
 
 // vectorSearchMovies finds the movies whose knowledge chunks are closest to the
@@ -116,10 +169,11 @@ func (ms *movieService) vectorSearchMovies(ctx *gin.Context, embedding []float32
 	if err != nil {
 		return nil, err
 	}
+	chunks = applyScoreMargin(chunks, config.AppConfig.VectorMinScore, config.AppConfig.VectorScoreMargin)
 
 	ids := make([]primitive.ObjectID, 0, len(chunks))
 	for _, chunk := range chunks {
-		if chunk.Source != "" && chunk.Source != "movie" {
+		if !keepChunkSource(chunk.Source) {
 			continue
 		}
 		id, err := primitive.ObjectIDFromHex(chunk.SourceID)
@@ -170,7 +224,7 @@ func (ms *movieService) GetShowsByLocation(ctx *gin.Context, location *models.Lo
 
 	currentTimeEpoch := time.Now().Add(-time.Hour).UTC().Unix()
 
-	sort := bson.M{"show_timing": 1}
+	sort := bson.M{"show_timing_epoch": 1}
 	proj := bson.M{"_id": 1, "movie_id": 1, "movie_title": 1, "screen_number": 1, "show_timing_epoch": 1, "show_type": 1, "location_id": 1, "show_timing": 1, "price_label": 1}
 	opts := options.Find().SetSort(sort).SetProjection(proj)
 	filter := bson.M{
