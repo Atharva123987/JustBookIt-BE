@@ -42,6 +42,7 @@ func (mc *movieController) GetAllMovies(ctx *gin.Context) {
 	resp := gin.H{"movies": movies, "nextCursor": nextCursor}
 	apiresponse.NewSuccessResponse(ctx, resp, http.StatusOK)
 }
+
 type searchMoviesRequest struct {
 	SearchText string    `json:"searchText"`
 	PageSize   int       `json:"pageSize"`
@@ -98,7 +99,7 @@ func (mc *movieController) GetMovieShows(ctx *gin.Context) {
 		return
 	}
 	latString := ctx.GetString("lat")
-	if lngString == "" {
+	if latString == "" {
 		apiresponse.NewErrorResponse(ctx, errors.New("location lat is required"), http.StatusBadRequest)
 		return
 	}
