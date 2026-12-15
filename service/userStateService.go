@@ -75,6 +75,9 @@ func (s *userStateService) UpdateState(ctx context.Context, deviceID string, new
 	if newState.ShowID != nil {
 		current.ShowID = newState.ShowID
 	}
+	if newState.BookingID != nil {
+		current.BookingID = newState.BookingID
+	}
 
 	return s.repo.UpdateState(ctx, deviceID, *current)
 }
