@@ -17,6 +17,11 @@ type Config struct {
 	VectorIndexName   string
 	VectorMinScore    float64
 	VectorScoreMargin float64
+
+	// Embedding provider for GET /movie search (same model as the AI layer).
+	OpenRouterAPIKey string
+	EmbeddingModel   string
+	EmbeddingAPIURL  string
 }
 
 // Global variable (exported so other packages can use it)
@@ -36,6 +41,10 @@ func InitConfig() {
 		VectorIndexName:   getEnv("VECTOR_INDEX_NAME", "vector_index"),
 		VectorMinScore:    getEnvFloat("VECTOR_MIN_SCORE", 0.58),
 		VectorScoreMargin: getEnvFloat("VECTOR_SCORE_MARGIN", 0.03),
+
+		OpenRouterAPIKey: getEnv("OPENROUTER_API_KEY", ""),
+		EmbeddingModel:   getEnv("EMBEDDING_MODEL", ""),
+		EmbeddingAPIURL:  getEnv("EMBEDDING_API_URL", "https://openrouter.ai/api/v1/embeddings"),
 	}
 }
 
