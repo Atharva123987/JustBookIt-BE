@@ -1,0 +1,43 @@
+const { chromium } = require('playwright');
+const [label, width] = [process.argv[2], parseInt(process.argv[3] || '420')];
+const log = (...a) => console.log(`[${label}@${width}]`, ...a);
+(async () => {
+  const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome' });
+  const ctx = await b.newContext({ viewport: { width, height: 900 } });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => log('PAGEERROR', e.message));
+  const mods = {};
+  await p.route('**/ai/query**', async (route) => {
+    const url = route.request().url(); const key = Object.keys(mods).find((k) => url.includes(k));
+    if (!key) return route.continue();
+    const resp = await route.fetch(); const j = await resp.json(); mods[key](j); delete mods[key];
+    return route.fulfill({ response: resp, json: j });
+  });
+  await p.goto('http://localhost:8081/', { waitUntil: 'networkidle' });
+  const box = p.locator('textarea, input').first();
+  const send = async (t) => { await box.fill(t); await box.press('Enter'); await p.waitForTimeout(3000); };
+  await send('find a movie');
+  await p.getByText('Inception', { exact: true }).last().click(); await p.waitForTimeout(3000);
+  mods['show+seats'] = (j) => j.api_data.data.seat_rows.forEach((r) => r.seats.forEach((s) => { if (!['A1', 'A2'].includes(s.seat_number)) s.status = 'reserved'; }));
+  await p.getByText(/^\d{1,2}:\d{2}\s[AP]M$/).first().click(); await p.waitForTimeout(3000);
+  const a3 = p.getByText('A3', { exact: true }).last(); await a3.scrollIntoViewIfNeeded();
+  const btn = a3.locator('xpath=ancestor::*[@role="button"][1]'); const bb = await btn.boundingBox();
+  const before = await btn.evaluate((e) => getComputedStyle(e).opacity + ' ' + getComputedStyle(e).transform);
+  await p.mouse.move(bb.x + 10, bb.y + 10); await p.mouse.down(); await p.waitForTimeout(250);
+  const during = await btn.evaluate((e) => getComputedStyle(e).opacity + ' ' + getComputedStyle(e).transform + ' aria-disabled=' + e.getAttribute('aria-disabled'));
+  await p.mouse.up();
+  log('reserved seat press: before', before, '| during', during);
+  await send('A1, A2');
+  mods['book+movie'] = (j) => { const d = j.api_data.data; d.movie_poster = ''; delete d.show_timing_epoch; };
+  await p.getByText('Proceed To Booking').last().click(); await p.waitForTimeout(4000);
+  let t = await p.locator('body').innerText(); let last = t.slice(t.lastIndexOf('Booking Summary'));
+  log('summary w/o poster+time:', last.replace(/\n/g, ' ').slice(0, 110));
+  await p.getByText('Booking Summary').last().scrollIntoViewIfNeeded(); await p.screenshot({ path: `/tmp/qa/${label}-${width}-summary-no-poster-time.png` });
+  // reload: history restored with new styles
+  const msgsBefore = (await p.locator('body').innerText()).length;
+  await p.reload({ waitUntil: 'networkidle' }); await p.waitForTimeout(2000);
+  t = await p.locator('body').innerText();
+  log('history restored after reload:', t.includes('Booking Summary') && t.includes('Choose Your Seats') && t.includes('A thief who steals'), `(${t.length}/${msgsBefore} chars)`);
+  await p.getByText('Booking Summary').last().scrollIntoViewIfNeeded(); await p.screenshot({ path: `/tmp/qa/${label}-${width}-restored.png` });
+  await b.close();
+})().catch((e) => { console.error(e); process.exit(1); });
