@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 
+	"ticketBookingSystem/internal/config"
 	"ticketBookingSystem/models"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -118,5 +119,5 @@ func (mr *movieRepository) GetShowById(ctx context.Context, id string) (*models.
 }
 
 func NewMovieRepository(client *mongo.Client) MovieRepository {
-	return &movieRepository{db: client.Database("ticket-booking-system")}
+	return &movieRepository{db: client.Database(config.DBName())}
 }

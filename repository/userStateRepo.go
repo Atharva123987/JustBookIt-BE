@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"ticketBookingSystem/internal/config"
+
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -42,7 +44,7 @@ type userStateRepository struct {
 // Constructor (same pattern as MovieRepository)
 func NewUserStateRepository(client *mongo.Client) UserStateRepository {
 	return &userStateRepository{
-		db: client.Database("ticket-booking-system"),
+		db: client.Database(config.DBName()),
 	}
 }
 

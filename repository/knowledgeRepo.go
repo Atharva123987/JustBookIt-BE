@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"ticketBookingSystem/internal/config"
 	"ticketBookingSystem/models"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -111,5 +112,5 @@ func (kn *knowledgeRepository) VectorSearch(
 }
 
 func NewKnowledgeRepository(client *mongo.Client) KnowledgeRepository {
-	return &knowledgeRepository{db: client.Database("ticket-booking-system")}
+	return &knowledgeRepository{db: client.Database(config.DBName())}
 }

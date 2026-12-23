@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"ticketBookingSystem/internal/config"
 	"ticketBookingSystem/internal/constants"
 	"ticketBookingSystem/models"
 	"ticketBookingSystem/tools"
@@ -38,7 +39,7 @@ type bookingRepository struct {
 }
 
 func NewBookingRepository(client *mongo.Client, movieRepo MovieRepository) BookingRepository {
-	return &bookingRepository{db: client.Database("ticket-booking-system"), movieRepo: movieRepo}
+	return &bookingRepository{db: client.Database(config.DBName()), movieRepo: movieRepo}
 }
 
 func findSeats(rows []models.SeatRow, seatNumbers []string) []*models.Seat {

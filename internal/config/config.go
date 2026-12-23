@@ -4,8 +4,14 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/joho/godotenv"
+)
+
+const (
+	DefaultMongoDBName = "ticket-booking-system"
+	DefaultFrontendURL = "https://just-book-it-ok.vercel.app"
 )
 
 type Config struct {
@@ -16,6 +22,9 @@ type Config struct {
 
 	VectorIndexName string
 	VectorMinScore  float64
+
+	MongoDBName string
+	FrontendURL string
 }
 
 // Global variable (exported so other packages can use it)
@@ -34,7 +43,43 @@ func InitConfig() {
 
 		VectorIndexName: getEnv("VECTOR_INDEX_NAME", "vector_index"),
 		VectorMinScore:  getEnvFloat("VECTOR_MIN_SCORE", 0.58),
+
+		MongoDBName: normalizeDBName(os.Getenv("MONGO_DB_NAME")),
+		FrontendURL: normalizeFrontendURL(os.Getenv("FRONTEND_URL")),
 	}
+}
+
+// DBName returns the configured Mongo database name, or the default if
+// InitConfig has not been called.
+func DBName() string {
+	if AppConfig == nil {
+		return DefaultMongoDBName
+	}
+	return normalizeDBName(AppConfig.MongoDBName)
+}
+
+// PaymentURL joins the configured frontend URL and path (e.g. "/payment/success"),
+// using the default frontend URL if InitConfig has not been called.
+func PaymentURL(path string) string {
+	base := ""
+	if AppConfig != nil {
+		base = AppConfig.FrontendURL
+	}
+	return normalizeFrontendURL(base) + "/" + strings.TrimLeft(path, "/")
+}
+
+func normalizeDBName(name string) string {
+	if name = strings.TrimSpace(name); name != "" {
+		return name
+	}
+	return DefaultMongoDBName
+}
+
+func normalizeFrontendURL(url string) string {
+	if url = strings.TrimRight(strings.TrimSpace(url), "/ \t\r\n"); url != "" {
+		return url
+	}
+	return DefaultFrontendURL
 }
 
 func getEnv(key, fallback string) string {
