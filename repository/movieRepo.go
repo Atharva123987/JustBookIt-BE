@@ -47,7 +47,7 @@ func (mr *movieRepository) GetMovieById(ctx context.Context, id string) (*models
 	if err != nil {
 		return nil, err
 	}
-	err = mr.db.Collection("movie").FindOne(ctx, bson.D{{"_id", objId}}).Decode(movie)
+	err = mr.db.Collection("movie").FindOne(ctx, bson.D{{Key: "_id", Value: objId}}).Decode(movie)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (mr *movieRepository) GetShowById(ctx context.Context, id string) (*models.
 	if err != nil {
 		return nil, err
 	}
-	err = mr.db.Collection("show").FindOne(ctx, bson.D{{"_id", objId}}).Decode(show)
+	err = mr.db.Collection("show").FindOne(ctx, bson.D{{Key: "_id", Value: objId}}).Decode(show)
 	if err != nil {
 		return nil, err
 	}
