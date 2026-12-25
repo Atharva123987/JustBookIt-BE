@@ -41,6 +41,10 @@ func (ms *movieService) GetAllMovies(ctx *gin.Context, limit int, lastId string,
 	if limit < 1 || limit > 100 {
 		limit = 10
 	}
+	return ms.findMovies(ctx, limit, lastId, searchText)
+}
+
+func (ms *movieService) findMovies(ctx *gin.Context, limit int, lastId string, searchText string) ([]models.Movie, error) {
 	filter := bson.M{}
 	// Sort by _id so the "_id > lastId" cursor pages through every movie exactly once.
 	opts := options.Find().SetLimit(int64(limit)).SetSort(bson.M{"_id": 1})
@@ -73,7 +77,8 @@ const zeroCursor = "000000000000000000000000"
 // matches in _id order. Each page holds at most limit movies. lastId is the
 // _id cursor of the text results; nextCursor is the _id of the last text movie
 // returned (or zeroCursor if the page held only vector matches), so the next
-// page continues the text results after it and never repeats a vector match.
+// page continues the text results after it and never repeats a vector match. It is
+// empty on the last page.
 func (ms *movieService) SearchMovies(ctx *gin.Context, limit int, lastId string, searchText string, embedding []float32) ([]models.Movie, string, error) {
 	if limit < 1 || limit > 100 {
 		limit = 10
@@ -90,12 +95,9 @@ func (ms *movieService) SearchMovies(ctx *gin.Context, limit int, lastId string,
 		}
 	}
 
-	// Fetch extra text rows to make up for vector duplicates that get dropped.
-	fetch := limit + len(vectorMovies)
-	if fetch > 100 {
-		fetch = 100
-	}
-	textMovies, err := ms.GetAllMovies(ctx, fetch, lastId, searchText)
+	// Fetch extra text rows to make up for vector duplicates that get dropped, plus one
+	// to see whether there is a next page.
+	textMovies, err := ms.findMovies(ctx, limit+len(vectorMovies)+1, lastId, searchText)
 	if err != nil {
 		return nil, "", err
 	}
@@ -116,21 +118,22 @@ func mergeSearchResults(vector, text []models.Movie, limit int, firstPage bool) 
 			movies = append(movies, m)
 		}
 	}
-	vectorCount := len(movies)
-	lastText := ""
+	lastText := zeroCursor
+	hasMore := false
 	for _, m := range text {
 		if seen[m.ID] {
 			continue
 		}
 		if len(movies) >= limit {
+			hasMore = true
 			break
 		}
 		seen[m.ID] = true
 		movies = append(movies, m)
 		lastText = m.ID.Hex()
 	}
-	if lastText == "" && vectorCount > 0 && len(text) > 0 {
-		lastText = zeroCursor
+	if !hasMore {
+		return movies, ""
 	}
 	return movies, lastText
 }
@@ -165,9 +168,16 @@ func keepChunkSource(source string) bool {
 // vectorSearchMovies finds the movies whose knowledge chunks are closest to the
 // given embedding, ordered by similarity (best first).
 func (ms *movieService) vectorSearchMovies(ctx *gin.Context, embedding []float32, limit int) ([]models.Movie, error) {
-	chunks, err := ms.knowledgeRepo.VectorSearch(ctx, embedding, config.AppConfig.VectorIndexName, limit, config.AppConfig.VectorMinScore)
+	chunks, err := ms.knowledgeRepo.VectorSearch(ctx, embedding, config.AppConfig.VectorIndexName, limit)
 	if err != nil {
 		return nil, err
+	}
+	if len(chunks) == 0 {
+		log.Printf("ERROR vector search found nothing to compare with: check that the index %q exists on knowledge_chunks and that movie embeddings were generated", config.AppConfig.VectorIndexName)
+		return []models.Movie{}, nil
+	}
+	if chunks[0].Score < config.AppConfig.VectorMinScore {
+		log.Printf("vector search: best score %.3f is below the %.2f cutoff, no matches", chunks[0].Score, config.AppConfig.VectorMinScore)
 	}
 	chunks = applyScoreMargin(chunks, config.AppConfig.VectorMinScore, config.AppConfig.VectorScoreMargin)
 
@@ -262,6 +272,7 @@ func (ms *movieService) GetShowsByLocation(ctx *gin.Context, location *models.Lo
 			// Show time is in epoch, convert to hours and minutes for display
 			showTime := time.Unix(show.ShowTimingEpoch, 0).UTC()
 			show.ShowTiming = &showTime
+			show.ApplyDefaultPrice()
 			showMap[show.ShowType] = append(showMap[show.ShowType], show)
 		}
 		var rs []map[string][]models.Show
@@ -280,5 +291,10 @@ func (ms *movieService) GetShowsByLocation(ctx *gin.Context, location *models.Lo
 }
 
 func (ms *movieService) GetSeatingAvailability(ctx *gin.Context, showId string) (*models.Show, error) {
-	return ms.movieRepo.GetShowById(ctx, showId)
+	show, err := ms.movieRepo.GetShowById(ctx, showId)
+	if err != nil {
+		return nil, err
+	}
+	show.ApplyDefaultPrice()
+	return show, nil
 }

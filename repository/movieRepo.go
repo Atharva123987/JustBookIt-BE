@@ -18,6 +18,7 @@ type MovieRepository interface {
 	GetLocationByCoordinates(ctx context.Context, location *models.LocationMessage, pageSize int64, lastId string) ([]*models.Location, error)
 	GetShowsByFilter(ctx context.Context, filter bson.M, opts ...*options.FindOptions) ([]models.Show, error)
 	GetShowById(ctx context.Context, id string) (*models.Show, error)
+	GetLocationById(ctx context.Context, id string) (*models.Location, error)
 }
 
 type movieRepository struct {
@@ -116,6 +117,18 @@ func (mr *movieRepository) GetShowById(ctx context.Context, id string) (*models.
 		return nil, err
 	}
 	return show, nil
+}
+
+func (mr *movieRepository) GetLocationById(ctx context.Context, id string) (*models.Location, error) {
+	objId, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return nil, err
+	}
+	location := &models.Location{}
+	if err = mr.db.Collection("location").FindOne(ctx, bson.M{"_id": objId}).Decode(location); err != nil {
+		return nil, err
+	}
+	return location, nil
 }
 
 func NewMovieRepository(client *mongo.Client) MovieRepository {

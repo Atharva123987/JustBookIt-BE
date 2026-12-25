@@ -42,33 +42,23 @@ func (mc *movieController) GetAllMovies(ctx *gin.Context) {
 	lastID := ctx.DefaultQuery("lastId", "")
 
 	searchText := ctx.DefaultQuery("searchText", "")
+	var embedding []float32
 	if searchText != "" {
 		// Combined text + vector search. The embedding is best-effort: without
 		// one, SearchMovies returns the text matches only.
-		embedding, err := embedQuery(ctx.Request.Context(), searchText)
+		var err error
+		embedding, err = embedQuery(ctx.Request.Context(), searchText)
 		if err != nil {
 			log.Println("GET /movie: no embedding for search text, text search only:", err)
 			embedding = nil
 		}
-		movies, nextCursor, err := mc.movieService.SearchMovies(ctx, limit, lastID, searchText, embedding)
-		if err != nil {
-			apiresponse.NewErrorResponse(ctx, err, http.StatusBadRequest)
-			return
-		}
-		apiresponse.NewSuccessResponse(ctx, gin.H{"movies": movies, "nextCursor": nextCursor}, http.StatusOK)
-		return
 	}
-	movies, err := mc.movieService.GetAllMovies(ctx, limit, lastID, searchText)
+	movies, nextCursor, err := mc.movieService.SearchMovies(ctx, limit, lastID, searchText, embedding)
 	if err != nil {
 		apiresponse.NewErrorResponse(ctx, err, http.StatusBadRequest)
 		return
 	}
-	nextCursor := ""
-	if len(movies) != 0 {
-		nextCursor = movies[len(movies)-1].ID.Hex()
-	}
-	resp := gin.H{"movies": movies, "nextCursor": nextCursor}
-	apiresponse.NewSuccessResponse(ctx, resp, http.StatusOK)
+	apiresponse.NewSuccessResponse(ctx, gin.H{"movies": movies, "nextCursor": nextCursor}, http.StatusOK)
 }
 
 type searchMoviesRequest struct {

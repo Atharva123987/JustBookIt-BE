@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	apiresponse "ticketBookingSystem/internal/apiResponse"
@@ -46,6 +47,24 @@ func (c *userStateController) GetState(ctx *gin.Context) {
 	})
 }
 
+// parseStateUpdate reads a state update. A field sent as JSON null is an explicit
+// clear and is listed in cleared; a field left out of the body is not touched.
+func parseStateUpdate(body []byte) (state repository.UserState, cleared []string, err error) {
+	if err = json.Unmarshal(body, &state); err != nil {
+		return state, nil, err
+	}
+	var raw map[string]json.RawMessage
+	if err = json.Unmarshal(body, &raw); err != nil {
+		return state, nil, err
+	}
+	for field, value := range raw {
+		if string(value) == "null" {
+			cleared = append(cleared, field)
+		}
+	}
+	return state, cleared, nil
+}
+
 // POST /user-state/:userId
 func (c *userStateController) UpdateState(ctx *gin.Context) {
 	deviceID := ctx.GetString("device_id")
@@ -54,13 +73,18 @@ func (c *userStateController) UpdateState(ctx *gin.Context) {
 		return
 	}
 
-	var state repository.UserState
-	if err := ctx.ShouldBindJSON(&state); err != nil {
+	body, err := ctx.GetRawData()
+	if err != nil {
+		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	state, cleared, err := parseStateUpdate(body)
+	if err != nil {
 		ctx.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
 
-	err := c.service.UpdateState(ctx, deviceID, state)
+	err = c.service.UpdateState(ctx, deviceID, state, cleared)
 	if err != nil {
 		ctx.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

@@ -83,9 +83,18 @@ func TestMergeSearchResultsVectorFillsPage(t *testing.T) {
 }
 
 func TestMergeSearchResultsNoVector(t *testing.T) {
+	// Everything fits, so this is the last page.
 	p, c := mergeSearchResults(nil, []models.Movie{mk(1), mk(2)}, 5, true)
-	if len(p) != 2 || c != mk(2).ID.Hex() {
+	if len(p) != 2 || c != "" {
 		t.Fatalf("got %v %s", ids(p), c)
+	}
+	p, c = mergeSearchResults(nil, []models.Movie{mk(1), mk(2)}, 2, true)
+	if len(p) != 2 || c != "" {
+		t.Fatalf("exactly full last page: got %v %q", ids(p), c)
+	}
+	p, c = mergeSearchResults(nil, []models.Movie{mk(1), mk(2), mk(3)}, 2, true)
+	if len(p) != 2 || c != mk(2).ID.Hex() {
+		t.Fatalf("more pages: got %v %q", ids(p), c)
 	}
 	p, c = mergeSearchResults(nil, nil, 5, true)
 	if len(p) != 0 || c != "" {

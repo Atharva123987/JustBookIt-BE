@@ -10,7 +10,7 @@ import (
 
 type UserStateService interface {
 	GetState(ctx context.Context, deviceID string) (*repository.UserState, error)
-	UpdateState(ctx context.Context, deviceID string, newState repository.UserState) error
+	UpdateState(ctx context.Context, deviceID string, newState repository.UserState, cleared []string) error
 	ClearState(ctx context.Context, deviceID string) error
 }
 
@@ -36,6 +36,9 @@ func (s *userStateService) GetState(ctx context.Context, deviceID string) (*repo
 	}
 	state, err := s.repo.GetState(ctx, deviceID)
 	if err != nil {
+		if !errors.Is(err, repository.ErrStateNotFound) {
+			return nil, err
+		}
 		// If not found, just create
 		err := s.repo.UpdateState(ctx, deviceID, repository.UserState{})
 		if err != nil {
@@ -45,21 +48,46 @@ func (s *userStateService) GetState(ctx context.Context, deviceID string) (*repo
 	return state, nil
 }
 
-func (s *userStateService) UpdateState(ctx context.Context, deviceID string, newState repository.UserState) error {
+// UpdateState merges newState into the saved state. A nil field in newState is left
+// unchanged unless its JSON name is in cleared, which removes the saved value.
+func (s *userStateService) UpdateState(ctx context.Context, deviceID string, newState repository.UserState, cleared []string) error {
 	if deviceID == "" {
 		return errors.New("device id is empty")
 	}
 	current, err := s.repo.GetState(ctx, deviceID)
-	if err != nil {
-		// If not found, just create
+	if errors.Is(err, repository.ErrStateNotFound) {
 		return s.repo.UpdateState(ctx, deviceID, newState)
 	}
+	if err != nil {
+		return err
+	}
 
-	// Merge fields (only overwrite if not nil)
+	return s.repo.UpdateState(ctx, deviceID, mergeState(*current, newState, cleared))
+}
+
+func mergeState(current, newState repository.UserState, cleared []string) repository.UserState {
+	for _, field := range cleared {
+		switch field {
+		case "movie":
+			current.Movie = nil
+		case "noOfSeats":
+			current.NoOfSeats = nil
+		case "seatNumbers":
+			current.SeatNumbers = nil
+		case "movieId":
+			current.MovieID = nil
+		case "intent":
+			current.Intent = nil
+		case "showId":
+			current.ShowID = nil
+		case "booking_id":
+			current.BookingID = nil
+		}
+	}
+
 	if newState.Movie != nil {
 		current.Movie = newState.Movie
 	}
-
 	if newState.NoOfSeats != nil {
 		current.NoOfSeats = newState.NoOfSeats
 	}
@@ -78,8 +106,7 @@ func (s *userStateService) UpdateState(ctx context.Context, deviceID string, new
 	if newState.BookingID != nil {
 		current.BookingID = newState.BookingID
 	}
-
-	return s.repo.UpdateState(ctx, deviceID, *current)
+	return current
 }
 
 // Clear intent

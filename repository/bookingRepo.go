@@ -13,17 +13,13 @@ import (
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 type BookingRepository interface {
 	GetSeats(ctx context.Context, showId string, noOfSeats int, seatNumbers []string) ([]*models.Seat, []string, error)
-	UpdateMultipleSeatsStatus(
-		ctx context.Context,
-		showId string,
-		seatNumbers []string,
-		newStatus string,
-		bookingId string,
-	) error
+	HoldSeats(ctx context.Context, showId string, seatNumbers []string, newStatus string, bookingId string) error
+	ReleaseSeats(ctx context.Context, showId string, bookingId string) error
 	CreateBooking(
 		ctx context.Context,
 		booking *models.Booking,
@@ -136,14 +132,19 @@ func seatNumberToIndex(rows []models.SeatRow, seatNumber string) (int, int, erro
 	return -1, -1, fmt.Errorf("invalid seat number")
 }
 
-func (mr *bookingRepository) UpdateMultipleSeatsStatus(
+// HoldSeats moves every given seat to newStatus for bookingId in one atomic update.
+// It changes nothing and returns ErrSeatsTaken unless each seat is available or
+// already held by the same booking.
+func (mr *bookingRepository) HoldSeats(
 	ctx context.Context,
 	showId string,
 	seatNumbers []string,
 	newStatus string,
 	bookingId string,
 ) error {
-
+	if len(seatNumbers) == 0 {
+		return constants.ErrSeatNotFound
+	}
 	objID, err := primitive.ObjectIDFromHex(showId)
 	if err != nil {
 		return err
@@ -154,45 +155,65 @@ func (mr *bookingRepository) UpdateMultipleSeatsStatus(
 		return err
 	}
 
-	var updates []mongo.WriteModel
-
-	for _, seatNum := range seatNumbers {
-
-		rowIndex, colIndex, err := seatNumberToIndex(show.SeatRows, seatNum)
-		if err != nil {
-			return err
-		}
-
-		filter := bson.M{
-			"_id": objID,
-			fmt.Sprintf("seat_rows.%d.seats.%d.status", rowIndex, colIndex): "available",
-		}
-
-		update := bson.M{
-			"$set": bson.M{
-				fmt.Sprintf("seat_rows.%d.seats.%d.status", rowIndex, colIndex):     newStatus,
-				fmt.Sprintf("seat_rows.%d.seats.%d.booking_id", rowIndex, colIndex): bookingId,
-			},
-		}
-
-		model := mongo.NewUpdateOneModel().
-			SetFilter(filter).
-			SetUpdate(update)
-
-		updates = append(updates, model)
-	}
-
-	res, err := mr.db.Collection("show").BulkWrite(ctx, updates)
+	filter, set, err := holdSeatsUpdate(show.SeatRows, seatNumbers, newStatus, bookingId)
 	if err != nil {
 		return err
 	}
+	filter["_id"] = objID
 
-	if res.ModifiedCount != int64(len(seatNumbers)) {
-		return errors.New("some seats are already booked")
+	res, err := mr.db.Collection("show").UpdateOne(ctx, filter, bson.M{"$set": set})
+	if err != nil {
+		return err
 	}
-
+	if res.MatchedCount == 0 {
+		return constants.ErrSeatsTaken
+	}
 	return nil
 }
+
+// holdSeatsUpdate builds the filter and $set used by HoldSeats.
+func holdSeatsUpdate(rows []models.SeatRow, seatNumbers []string, newStatus, bookingId string) (bson.M, bson.M, error) {
+	conditions := bson.A{}
+	set := bson.M{}
+	for _, seatNum := range seatNumbers {
+		rowIndex, colIndex, err := seatNumberToIndex(rows, seatNum)
+		if err != nil {
+			return nil, nil, err
+		}
+		seat := fmt.Sprintf("seat_rows.%d.seats.%d", rowIndex, colIndex)
+		conditions = append(conditions, bson.M{"$or": bson.A{
+			bson.M{seat + ".status": constants.SeatStatusAvailable},
+			bson.M{seat + ".booking_id": bookingId},
+		}})
+		set[seat+".status"] = newStatus
+		set[seat+".booking_id"] = bookingId
+	}
+	return bson.M{"$and": conditions}, set, nil
+}
+
+// ReleaseSeats frees the seats of a show that are reserved by bookingId. Seats held by
+// other bookings, and seats already paid for ("booked"), are not touched.
+func (mr *bookingRepository) ReleaseSeats(ctx context.Context, showId string, bookingId string) error {
+	if bookingId == "" {
+		return constants.ErrBookingNotFound
+	}
+	objID, err := primitive.ObjectIDFromHex(showId)
+	if err != nil {
+		return err
+	}
+	_, err = mr.db.Collection("show").UpdateOne(ctx,
+		bson.M{"_id": objID},
+		bson.M{
+			"$set":   bson.M{"seat_rows.$[].seats.$[seat].status": constants.SeatStatusAvailable},
+			"$unset": bson.M{"seat_rows.$[].seats.$[seat].booking_id": ""},
+		},
+		options.Update().SetArrayFilters(options.ArrayFilters{Filters: []interface{}{
+			bson.M{"seat.booking_id": bookingId, "seat.status": constants.SeatStatusReserved},
+		}}),
+	)
+	return err
+}
+
 func (mr *bookingRepository) CreateBooking(
 	ctx context.Context,
 	booking *models.Booking,
@@ -260,7 +281,7 @@ func (mr *bookingRepository) UpdateBooking(
 	}
 
 	if res.MatchedCount == 0 {
-		return errors.New("booking not found")
+		return constants.ErrBookingNotFound
 	}
 
 	return nil

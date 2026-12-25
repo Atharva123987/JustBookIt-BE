@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -16,6 +17,11 @@ import (
 // ErrNotConfigured means no API key or model is set, so callers should fall
 // back to text-only search.
 var ErrNotConfigured = errors.New("embedding provider not configured")
+
+// Both attempts together must stay well under the AI layer's 15 second limit for
+// GET /movie, or a slow provider would fail the whole search instead of only its
+// vector half.
+const requestTimeout = 4 * time.Second
 
 type Client struct {
 	URL    string
@@ -25,7 +31,7 @@ type Client struct {
 }
 
 func NewClient(url, apiKey, model string) *Client {
-	return &Client{URL: url, APIKey: apiKey, Model: model, HTTP: &http.Client{Timeout: 20 * time.Second}}
+	return &Client{URL: url, APIKey: apiKey, Model: model, HTTP: &http.Client{Timeout: requestTimeout}}
 }
 
 type response struct {
@@ -53,18 +59,22 @@ func (c *Client) Embed(ctx context.Context, text string) ([]float32, error) {
 			lastErr = err
 			continue
 		}
-		var out response
-		decodeErr := json.NewDecoder(resp.Body).Decode(&out)
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 5<<20))
 		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
 		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
 			lastErr = fmt.Errorf("embedding provider returned %d", resp.StatusCode)
 			continue
 		}
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("embedding provider returned %d", resp.StatusCode)
+			return nil, fmt.Errorf("%s returned %d: %.300s", c.Model, resp.StatusCode, raw)
 		}
-		if decodeErr != nil {
-			return nil, decodeErr
+		var out response
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
 		}
 		if len(out.Data) == 0 || len(out.Data[0].Embedding) == 0 {
 			return nil, errors.New("embedding provider returned no embedding")

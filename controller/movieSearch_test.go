@@ -72,13 +72,13 @@ func TestGetAllMoviesEmbeddingFailureFallsBackToText(t *testing.T) {
 	}
 }
 
-// Without searchText, GET /movie is the plain paged listing and embeds nothing.
+// Without searchText, GET /movie lists movies page by page and embeds nothing.
 func TestGetAllMoviesNoSearchTextListsMovies(t *testing.T) {
 	fs := runGetAllMovies(t, "/movie", func(ctx context.Context, s string) ([]float32, error) {
 		t.Fatal("embedQuery called without searchText")
 		return nil, nil
 	})
-	if !fs.listCalled || fs.searchCalled {
+	if !fs.searchCalled || fs.gotText != "" || fs.gotEmbedding != nil {
 		t.Fatalf("got %+v", fs)
 	}
 }

@@ -14,7 +14,7 @@ import (
 
 type KnowledgeRepository interface {
 	CreateKnowledgeChunk(ctx context.Context, chunk models.KnowledgeChunk) (models.KnowledgeChunk, error)
-	VectorSearch(ctx context.Context, embedding []float32, indexName string, limit int, minScore float64) ([]models.KnowledgeChunk, error)
+	VectorSearch(ctx context.Context, embedding []float32, indexName string, limit int) ([]models.KnowledgeChunk, error)
 }
 
 type knowledgeRepository struct {
@@ -61,14 +61,14 @@ func (kn *knowledgeRepository) CreateKnowledgeChunk(
 }
 
 // VectorSearch runs an Atlas $vectorSearch on knowledge_chunks.embedding and returns
-// the matching chunks (best match first) whose similarity score is at least minScore.
+// the closest chunks, best match first, with their similarity scores. Atlas returns no
+// chunks, and no error, when the index does not exist.
 // Only _id, source and source_id are populated on the returned chunks.
 func (kn *knowledgeRepository) VectorSearch(
 	ctx context.Context,
 	embedding []float32,
 	indexName string,
 	limit int,
-	minScore float64,
 ) ([]models.KnowledgeChunk, error) {
 	if len(embedding) == 0 || limit < 1 {
 		return []models.KnowledgeChunk{}, nil
@@ -96,7 +96,6 @@ func (kn *knowledgeRepository) VectorSearch(
 			"source_id": 1,
 			"score":     bson.M{"$meta": "vectorSearchScore"},
 		}}},
-		{{Key: "$match", Value: bson.M{"score": bson.M{"$gte": minScore}}}},
 	}
 
 	cursor, err := kn.db.Collection("knowledge_chunks").Aggregate(ctx, pipeline)

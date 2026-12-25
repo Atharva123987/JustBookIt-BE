@@ -80,6 +80,7 @@ func NewRouter() {
 		{
 			bookRoute.GET("", userAuth(), bookingController.GetBookings)                      // Get bookings for the user
 			bookRoute.GET("/:bookingId", userAuth(), bookingController.GetBookingByBookingId) // Get bookings for the user
+			bookRoute.POST("/:bookingId/cancel", userAuth(), bookingController.CancelBooking) // Cancel an unpaid booking and free its seats
 			bookRoute.POST("", userAuth(), bookingController.ReserveMovieSeat)                // This will hold the seat and initialize payment and return the booking id
 
 		}
