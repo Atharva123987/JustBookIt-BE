@@ -3,8 +3,10 @@ package controller
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	apiresponse "ticketBookingSystem/internal/apiResponse"
+	"ticketBookingSystem/internal/constants"
 	"ticketBookingSystem/service"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +17,7 @@ type WebhookController interface {
 }
 
 var StripeWebhookCheckoutSessionCompleted string = "checkout.session.completed"
+var StripeWebhookCheckoutSessionExpired = "checkout.session.expired"
 var StripeWebhookInvoicePaid = "invoice.paid"
 
 type webhookController struct {
@@ -41,6 +44,8 @@ func (wc *webhookController) UpdateStripeWebhook(ctx *gin.Context, webhookType s
 	switch webhookType {
 	case StripeWebhookCheckoutSessionCompleted, StripeWebhookInvoicePaid:
 		wc.HandleStripeCheckoutAndInvoice(ctx, body, webhookType)
+	case StripeWebhookCheckoutSessionExpired:
+		wc.HandleStripeCheckoutExpired(ctx, body)
 	default:
 		apiresponse.NewSuccessResponse(ctx, fmt.Sprintf("webhook type %s not used", webhookType), http.StatusOK)
 	}
@@ -66,7 +71,6 @@ func (wc *webhookController) HandleStripeCheckoutAndInvoice(ctx *gin.Context, bo
 			apiresponse.NewErrorResponse(ctx, errors.New("payment_status not found in data object"), http.StatusPreconditionFailed)
 			return
 		}
-		fmt.Print(status)
 		customerId, ok = dataObject["customer"].(string)
 		if !ok {
 			fmt.Println("customer not found in data object")
@@ -80,11 +84,36 @@ func (wc *webhookController) HandleStripeCheckoutAndInvoice(ctx *gin.Context, bo
 		apiresponse.NewErrorResponse(ctx, errors.New("Unhandled webhook type - "+webhookType), http.StatusBadRequest)
 		return
 	}
-	err := wc.bookingService.ConfirmBooking(ctx, customerId, clientReferenceId)
-	if err != nil {
-		fmt.Printf("error while confirming booking %s", err.Error())
+	if status == "unpaid" {
+		apiresponse.NewSuccessResponse(ctx, "checkout completed without payment, booking not confirmed", http.StatusOK)
 		return
 	}
+	finishWebhook(ctx, "confirming", clientReferenceId, wc.bookingService.ConfirmBooking(ctx, customerId, clientReferenceId))
+}
+
+// HandleStripeCheckoutExpired cancels the unpaid booking of an expired checkout.
+func (wc *webhookController) HandleStripeCheckoutExpired(ctx *gin.Context, body map[string]interface{}) {
+	data, _ := body["data"].(map[string]interface{})
+	dataObject, _ := data["object"].(map[string]interface{})
+	bookingId, _ := dataObject["client_reference_id"].(string)
+	if bookingId == "" {
+		apiresponse.NewErrorResponse(ctx, errors.New("client_reference_id not found in data object"), http.StatusPreconditionFailed)
+		return
+	}
+	finishWebhook(ctx, "expiring", bookingId, wc.bookingService.ExpireBooking(ctx, bookingId))
+}
+
+// finishWebhook answers Stripe. A temporary failure returns 500 so Stripe sends the event
+// again; an unknown booking never succeeds, so it is acknowledged.
+func finishWebhook(ctx *gin.Context, action, bookingId string, err error) {
+	if err != nil {
+		log.Printf("error while %s booking %s: %v", action, bookingId, err)
+		if !errors.Is(err, constants.ErrBookingNotFound) {
+			apiresponse.NewErrorResponse(ctx, err, http.StatusInternalServerError)
+			return
+		}
+	}
+	apiresponse.NewSuccessResponse(ctx, "ok", http.StatusOK)
 }
 
 func extractStripeInvoiceFields(ctx *gin.Context, dataObject map[string]interface{}) (status, stripeSubscriptionId, latestInvoiceId, customerId string, err error) {

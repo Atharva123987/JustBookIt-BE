@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	apiresponse "ticketBookingSystem/internal/apiResponse"
+	"ticketBookingSystem/internal/constants"
 	"ticketBookingSystem/service"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,7 @@ type BookingController interface {
 	GetBookings(ctx *gin.Context)
 	GetBookingByBookingId(ctx *gin.Context)
 	ReserveMovieSeat(ctx *gin.Context)
+	CancelBooking(ctx *gin.Context)
 }
 
 type bookingController struct {
@@ -73,6 +75,20 @@ func (mc *bookingController) ReserveMovieSeat(ctx *gin.Context) {
 		return
 	}
 	apiresponse.NewSuccessResponse(ctx, res, http.StatusOK)
+}
+
+// CancelBooking releases an unpaid booking and returns it with its resulting status.
+func (mc *bookingController) CancelBooking(ctx *gin.Context) {
+	booking, err := mc.bookingService.CancelBooking(ctx, ctx.Param("bookingId"))
+	if err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, constants.ErrBookingNotFound) {
+			status = http.StatusNotFound
+		}
+		apiresponse.NewErrorResponse(ctx, err, status)
+		return
+	}
+	apiresponse.NewSuccessResponse(ctx, booking, http.StatusOK)
 }
 
 func NewBookingController(bookingService service.BookingService) BookingController {

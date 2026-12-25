@@ -34,6 +34,17 @@ type Show struct {
 	ShowTiming *time.Time `json:"show_timing,omitempty" bson:"-"`
 }
 
+// DefaultTicketPrice is the price in rupees of a seat at a show without a price_label.
+const DefaultTicketPrice = 100
+
+// ApplyDefaultPrice fills in a missing price_label, so the price shown in the app is
+// always the price charged.
+func (s *Show) ApplyDefaultPrice() {
+	if s.PriceLabel <= 0 {
+		s.PriceLabel = DefaultTicketPrice
+	}
+}
+
 type Aisles struct {
 	VerticalAfterSeatIndexes []int64  `json:"vertical_after_seat_indexes,omitempty" bson:"vertical_after_seat_indexes"`
 	HorizontalAfterRows      []string `json:"horizontal_after_rows,omitempty" bson:"horizontal_after_rows"`

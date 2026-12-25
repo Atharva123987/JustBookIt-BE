@@ -15,6 +15,7 @@ const (
 const (
 	SeatStatusAvailable = "available"
 	SeatStatusReserved  = "reserved"
+	SeatStatusBooked    = "booked"
 )
 
 const (

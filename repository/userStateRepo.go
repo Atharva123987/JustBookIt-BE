@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"ticketBookingSystem/internal/config"
+
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -27,6 +29,9 @@ type UserState struct {
 
 // ---- Interface ----
 
+// ErrStateNotFound means the device has no saved state yet.
+var ErrStateNotFound = errors.New("state not found")
+
 type UserStateRepository interface {
 	GetState(ctx context.Context, deviceId string) (*UserState, error)
 	UpdateState(ctx context.Context, deviceId string, state UserState) error
@@ -42,7 +47,7 @@ type userStateRepository struct {
 // Constructor (same pattern as MovieRepository)
 func NewUserStateRepository(client *mongo.Client) UserStateRepository {
 	return &userStateRepository{
-		db: client.Database("ticket-booking-system"),
+		db: client.Database(config.DBName()),
 	}
 }
 
@@ -58,7 +63,7 @@ func (r *userStateRepository) GetState(ctx context.Context, deviceId string) (*U
 
 	if err != nil {
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return nil, errors.New("state not found")
+			return nil, ErrStateNotFound
 		}
 		return nil, err
 	}
@@ -66,13 +71,17 @@ func (r *userStateRepository) GetState(ctx context.Context, deviceId string) (*U
 	return &state, nil
 }
 
-// Upsert state
+// Upsert state. The saved state becomes exactly the given one: fields left nil are
+// removed from the document.
 func (r *userStateRepository) UpdateState(ctx context.Context, deviceId string, state UserState) error {
 	state.DeviceID = deviceId
 	state.UpdatedAt = time.Now()
 
 	update := bson.M{
 		"$set": state,
+	}
+	if unset := emptyStateFields(state); len(unset) > 0 {
+		update["$unset"] = unset
 	}
 
 	opts := options.Update().SetUpsert(true)
@@ -85,6 +94,26 @@ func (r *userStateRepository) UpdateState(ctx context.Context, deviceId string, 
 	)
 
 	return err
+}
+
+// emptyStateFields lists the document fields that "omitempty" leaves out of $set,
+// so an upsert can remove their old values.
+func emptyStateFields(state UserState) bson.M {
+	unset := bson.M{}
+	for field, empty := range map[string]bool{
+		"movie":        state.Movie == nil,
+		"no_of_seats":  state.NoOfSeats == nil,
+		"seat_numbers": len(state.SeatNumbers) == 0,
+		"movie_id":     state.MovieID == nil,
+		"intent":       state.Intent == nil,
+		"show_id":      state.ShowID == nil,
+		"booking_id":   state.BookingID == nil,
+	} {
+		if empty {
+			unset[field] = ""
+		}
+	}
+	return unset
 }
 
 // Clear state (and keep booking_id & updated_at)
@@ -117,7 +146,7 @@ func (r *userStateRepository) ClearState(ctx context.Context, deviceId string) e
 	}
 
 	if result.MatchedCount == 0 {
-		return errors.New("state not found")
+		return ErrStateNotFound
 	}
 
 	return nil

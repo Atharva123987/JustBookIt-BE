@@ -1,0 +1,16 @@
+// QA-only file. start.sh copies it into a throwaway copy of the backend so the
+// Stripe client talks to the local stripe-mock container instead of
+// Stripe client talks to stripe-mock. Kept as .tmpl so it never compiles into the real backend.
+package main
+
+import (
+	"os"
+
+	"github.com/stripe/stripe-go/v79"
+)
+
+func init() {
+	if base := os.Getenv("QA_STRIPE_API_BASE"); base != "" {
+		stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{URL: stripe.String(base)}))
+	}
+}

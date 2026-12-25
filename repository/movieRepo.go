@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 
+	"ticketBookingSystem/internal/config"
 	"ticketBookingSystem/models"
 
 	"go.mongodb.org/mongo-driver/bson"
@@ -17,6 +18,7 @@ type MovieRepository interface {
 	GetLocationByCoordinates(ctx context.Context, location *models.LocationMessage, pageSize int64, lastId string) ([]*models.Location, error)
 	GetShowsByFilter(ctx context.Context, filter bson.M, opts ...*options.FindOptions) ([]models.Show, error)
 	GetShowById(ctx context.Context, id string) (*models.Show, error)
+	GetLocationById(ctx context.Context, id string) (*models.Location, error)
 }
 
 type movieRepository struct {
@@ -46,7 +48,7 @@ func (mr *movieRepository) GetMovieById(ctx context.Context, id string) (*models
 	if err != nil {
 		return nil, err
 	}
-	err = mr.db.Collection("movie").FindOne(ctx, bson.D{{"_id", objId}}).Decode(movie)
+	err = mr.db.Collection("movie").FindOne(ctx, bson.D{{Key: "_id", Value: objId}}).Decode(movie)
 	if err != nil {
 		return nil, err
 	}
@@ -110,13 +112,25 @@ func (mr *movieRepository) GetShowById(ctx context.Context, id string) (*models.
 	if err != nil {
 		return nil, err
 	}
-	err = mr.db.Collection("show").FindOne(ctx, bson.D{{"_id", objId}}).Decode(show)
+	err = mr.db.Collection("show").FindOne(ctx, bson.D{{Key: "_id", Value: objId}}).Decode(show)
 	if err != nil {
 		return nil, err
 	}
 	return show, nil
 }
 
+func (mr *movieRepository) GetLocationById(ctx context.Context, id string) (*models.Location, error) {
+	objId, err := primitive.ObjectIDFromHex(id)
+	if err != nil {
+		return nil, err
+	}
+	location := &models.Location{}
+	if err = mr.db.Collection("location").FindOne(ctx, bson.M{"_id": objId}).Decode(location); err != nil {
+		return nil, err
+	}
+	return location, nil
+}
+
 func NewMovieRepository(client *mongo.Client) MovieRepository {
-	return &movieRepository{db: client.Database("ticket-booking-system")}
+	return &movieRepository{db: client.Database(config.DBName())}
 }
