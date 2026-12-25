@@ -1,11 +1,14 @@
 package controller
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 	"strconv"
 	apiresponse "ticketBookingSystem/internal/apiResponse"
+	"ticketBookingSystem/internal/config"
+	"ticketBookingSystem/internal/embedding"
 	"ticketBookingSystem/models"
 	"ticketBookingSystem/service"
 
@@ -21,6 +24,15 @@ type MovieController interface {
 	GetSeatingAvailability(ctx *gin.Context)
 }
 
+// embedQuery embeds a GET /movie search text. A variable so tests can stub it.
+var embedQuery = func(ctx context.Context, text string) ([]float32, error) {
+	if config.AppConfig == nil {
+		return nil, embedding.ErrNotConfigured
+	}
+	c := config.AppConfig
+	return embedding.NewClient(c.EmbeddingAPIURL, c.OpenRouterAPIKey, c.EmbeddingModel).Embed(ctx, text)
+}
+
 type movieController struct {
 	movieService service.MovieService
 }
@@ -30,6 +42,22 @@ func (mc *movieController) GetAllMovies(ctx *gin.Context) {
 	lastID := ctx.DefaultQuery("lastId", "")
 
 	searchText := ctx.DefaultQuery("searchText", "")
+	if searchText != "" {
+		// Combined text + vector search. The embedding is best-effort: without
+		// one, SearchMovies returns the text matches only.
+		embedding, err := embedQuery(ctx.Request.Context(), searchText)
+		if err != nil {
+			log.Println("GET /movie: no embedding for search text, text search only:", err)
+			embedding = nil
+		}
+		movies, nextCursor, err := mc.movieService.SearchMovies(ctx, limit, lastID, searchText, embedding)
+		if err != nil {
+			apiresponse.NewErrorResponse(ctx, err, http.StatusBadRequest)
+			return
+		}
+		apiresponse.NewSuccessResponse(ctx, gin.H{"movies": movies, "nextCursor": nextCursor}, http.StatusOK)
+		return
+	}
 	movies, err := mc.movieService.GetAllMovies(ctx, limit, lastID, searchText)
 	if err != nil {
 		apiresponse.NewErrorResponse(ctx, err, http.StatusBadRequest)
@@ -42,6 +70,7 @@ func (mc *movieController) GetAllMovies(ctx *gin.Context) {
 	resp := gin.H{"movies": movies, "nextCursor": nextCursor}
 	apiresponse.NewSuccessResponse(ctx, resp, http.StatusOK)
 }
+
 type searchMoviesRequest struct {
 	SearchText string    `json:"searchText"`
 	PageSize   int       `json:"pageSize"`
@@ -98,7 +127,7 @@ func (mc *movieController) GetMovieShows(ctx *gin.Context) {
 		return
 	}
 	latString := ctx.GetString("lat")
-	if lngString == "" {
+	if latString == "" {
 		apiresponse.NewErrorResponse(ctx, errors.New("location lat is required"), http.StatusBadRequest)
 		return
 	}

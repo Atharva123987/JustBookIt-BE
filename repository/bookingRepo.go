@@ -104,7 +104,9 @@ func (mr *bookingRepository) GetSeats(ctx context.Context, showId string, noOfSe
 	return seats, seatNumbers, nil // return all shows that match the filter criteria
 }
 
-func seatNumberToIndex(seatNumber string) (int, int, error) {
+// seatNumberToIndex maps a seat number like "A5" to its (row, seat) array
+// indexes in rows. Seat N is the Nth non-AISLE seat of the row, matching findSeats.
+func seatNumberToIndex(rows []models.SeatRow, seatNumber string) (int, int, error) {
 	if len(seatNumber) < 2 {
 		return -1, -1, fmt.Errorf("invalid seat number")
 	}
@@ -117,9 +119,21 @@ func seatNumberToIndex(seatNumber string) (int, int, error) {
 	if err != nil {
 		return -1, -1, err
 	}
-	colIndex := colNum - 1
+	if rowIndex < 0 || rowIndex >= len(rows) || colNum < 1 {
+		return -1, -1, fmt.Errorf("invalid seat number")
+	}
 
-	return rowIndex, colIndex, nil
+	count := 0
+	for j, seat := range rows[rowIndex].Seats {
+		if seat.Type == "AISLE" {
+			continue
+		}
+		count++
+		if count == colNum {
+			return rowIndex, j, nil
+		}
+	}
+	return -1, -1, fmt.Errorf("invalid seat number")
 }
 
 func (mr *bookingRepository) UpdateMultipleSeatsStatus(
@@ -135,11 +149,16 @@ func (mr *bookingRepository) UpdateMultipleSeatsStatus(
 		return err
 	}
 
+	show, err := mr.movieRepo.GetShowById(ctx, showId)
+	if err != nil {
+		return err
+	}
+
 	var updates []mongo.WriteModel
 
 	for _, seatNum := range seatNumbers {
 
-		rowIndex, colIndex, err := seatNumberToIndex(seatNum)
+		rowIndex, colIndex, err := seatNumberToIndex(show.SeatRows, seatNum)
 		if err != nil {
 			return err
 		}
