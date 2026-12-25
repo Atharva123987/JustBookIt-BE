@@ -62,7 +62,8 @@ db.show.insertMany(shows);
 // One nearly-full show for edge cases: only A1, A2 free.
 const nf = shows[1];
 db.show.updateOne({ movie_id: nf.movie_id, show_timing_epoch: nf.show_timing_epoch, location_id: nf.location_id },
-  [{ $set: { seat_rows: { $map: { input: "$seat_rows", as: "r", in: { row: "$$r.row", seats: { $map: { input: "$$r.seats", as: "s", in: { $mergeObjects: ["$$s", { status: { $cond: [{ $in: ["$$s.seat_number", ["A1","A2"]] }, "available", "reserved"] } }] } } } } } } }]);
+  [{ $set: { seat_rows: { $map: { input: "$seat_rows", as: "r", in: { row: "$$r.row", seats: { $map: { input: "$$r.seats", as: "s", in: { $mergeObjects: ["$$s", { status: { $cond: [{ $in: ["$$s.seat_number", ["A1","A2"]] }, "available", "reserved"] } }] } } } } } } } }]);
 db.createCollection("knowledge_chunks");
-db.knowledge_chunks.createSearchIndex("vector_index", "vectorSearch", { fields: [{ type: "vector", path: "embedding", numDimensions: dims, similarity: "cosine" }] });
+// After a re-seed the old index is removed in the background; retry until its name is free.
+for (let i = 0; i < 30; i++) { try { db.knowledge_chunks.createSearchIndex("vector_index", "vectorSearch", { fields: [{ type: "vector", path: "embedding", numDimensions: dims, similarity: "cosine" }] }); break; } catch (e) { if (i === 29) throw e; sleep(1000); } }
 print(JSON.stringify({ movies: db.movie.countDocuments(), locations: db.location.countDocuments(), shows: db.show.countDocuments() }));
