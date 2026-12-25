@@ -23,6 +23,11 @@ var ErrNotConfigured = errors.New("embedding provider not configured")
 // vector half.
 const requestTimeout = 4 * time.Second
 
+// queryPrefix tells the embedding model that the text is a search, not a movie
+// description. Without it the model ranks the wrong movies first. The AI layer stores
+// movies with the matching "passage: " prefix (api_client/embedding_client.py).
+const queryPrefix = "query: "
+
 type Client struct {
 	URL    string
 	APIKey string
@@ -40,12 +45,12 @@ type response struct {
 	} `json:"data"`
 }
 
-// Embed returns the embedding of text. It retries once on 429 / 5xx.
-func (c *Client) Embed(ctx context.Context, text string) ([]float32, error) {
+// EmbedQuery returns the embedding of a search text. It retries once on 429 / 5xx.
+func (c *Client) EmbedQuery(ctx context.Context, text string) ([]float32, error) {
 	if c == nil || c.APIKey == "" || c.Model == "" || c.URL == "" {
 		return nil, ErrNotConfigured
 	}
-	body, _ := json.Marshal(map[string]string{"model": c.Model, "input": text, "encodingFormat": "float"})
+	body, _ := json.Marshal(map[string]string{"model": c.Model, "input": queryPrefix + text, "encodingFormat": "float"})
 	var lastErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))

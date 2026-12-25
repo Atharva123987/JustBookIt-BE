@@ -48,7 +48,7 @@ func InitConfig() {
 		StripeSecret: getEnv("STRIPE_SECRET", "your-stripe-secret-key-here"),
 
 		VectorIndexName:   getEnv("VECTOR_INDEX_NAME", "vector_index"),
-		VectorMinScore:    getEnvFloat("VECTOR_MIN_SCORE", 0.58),
+		VectorMinScore:    getEnvFloat("VECTOR_MIN_SCORE", 0.55),
 		VectorScoreMargin: getEnvFloat("VECTOR_SCORE_MARGIN", 0.03),
 
 		OpenRouterAPIKey: getEnv("OPENROUTER_API_KEY", ""),

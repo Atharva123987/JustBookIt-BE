@@ -30,7 +30,7 @@ var embedQuery = func(ctx context.Context, text string) ([]float32, error) {
 		return nil, embedding.ErrNotConfigured
 	}
 	c := config.AppConfig
-	return embedding.NewClient(c.EmbeddingAPIURL, c.OpenRouterAPIKey, c.EmbeddingModel).Embed(ctx, text)
+	return embedding.NewClient(c.EmbeddingAPIURL, c.OpenRouterAPIKey, c.EmbeddingModel).EmbedQuery(ctx, text)
 }
 
 type movieController struct {
